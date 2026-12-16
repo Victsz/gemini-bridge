@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Gemini Chat Bridge Spike",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "A minimal experimental Gemini chat bridge.",
   "permissions": ["tabs", "storage", "scripting", "sidePanel"],
   "host_permissions": ["https://gemini.google.com/*"],

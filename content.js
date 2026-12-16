@@ -1,7 +1,7 @@
 (() => {
   if (window.__geminiBridgeSpike) return;
   window.__geminiBridgeSpike = true;
-  const CONTENT_VERSION = '0.5.0';
+  const CONTENT_VERSION = '0.6.0';
   let active = false;
   const editorSelectors = ['rich-textarea [contenteditable="true"]', '.ql-editor[contenteditable="true"]', '[role="textbox"][contenteditable="true"]', '[contenteditable="true"][data-placeholder]', '[contenteditable="true"][aria-label]', 'textarea'];
   const buttonSelectors = ['button[aria-label*="Send" i]', 'button[aria-label*="发送"]', 'button[data-tooltip*="Send" i]', 'button[data-tooltip*="发送"]', 'button[data-send-button]', 'button.send-button', 'button:has(mat-icon[fonticon="send"])'];
@@ -111,7 +111,12 @@
     const content = [...el.querySelectorAll('message-content, .markdown-main-panel, .markdown, .model-response-text')].find(x => !x.closest('model-thoughts, .thoughts-container, .thoughts-content'));
     return (content?.innerText || '').trim();
   }
-  function generating() { return [...document.querySelectorAll('button')].some(b => visible(b) && /stop (generating|response)|停止生成|停止回答/i.test(`${b.getAttribute('aria-label') || ''} ${b.getAttribute('data-tooltip') || ''}`)); }
+  function generating() {
+    return [...document.querySelectorAll('button')].some(b => visible(b) && (
+      !!b.querySelector('mat-icon[fonticon="stop"], mat-icon[data-mat-icon-name="stop"]') ||
+      /stop (generating|response)|停止生成|停止回答/i.test(`${b.getAttribute('aria-label') || ''} ${b.getAttribute('data-tooltip') || ''}`)
+    ));
+  }
   async function waitFor(fn, ms) { const end = Date.now() + ms; while (Date.now() < end) { const v = fn(); if (v) return v; await sleep(300); } throw new Error('页面未就绪或找不到发送按钮'); }
   async function run(msg) {
     const { id, text, mode, target } = msg; const expected = new URL(target).pathname.replace(/\/$/, ''); let sent = false;
@@ -137,7 +142,7 @@
       await trace('校验通过，点击发送按钮一次');
       sent = true; button.click();
       await progress(id, { status: 'waiting' });
-      let last = '', changedAt = Date.now(), observedGenerating = false, boundPath = mode === 'new' ? null : expected;
+      let last = '', changedAt = Date.now(), observedGenerating = false, generatingEndedAt = null, boundPath = mode === 'new' ? null : expected;
       const end = Date.now() + 180000;
       while (Date.now() < end) {
         await sleep(700);
@@ -151,9 +156,21 @@
         const node = answers().find(x => !before.has(x));
         const value = node ? answerText(node) : '';
         if (value !== last) { last = value; changedAt = Date.now(); }
-        if (generating()) observedGenerating = true;
-        if (last && boundPath && !generating() && Date.now() - changedAt > 8000) {
-          await progress(id, { status: 'done', reply: last, url: location.origin + boundPath, title: document.title.replace(/\s*[-–|]\s*Gemini.*$/i, '').trim(), completion: observedGenerating ? '生成状态结束且文本稳定 8 秒；仅为启发式结果，请核对。' : '文本稳定 8 秒，但未观察到生成状态；仅为启发式结果，请核对。' });
+        const isGenerating = generating();
+        if (isGenerating) {
+          if (!observedGenerating) await trace('已观察到停止生成按钮');
+          observedGenerating = true;
+          generatingEndedAt = null;
+        } else if (observedGenerating && generatingEndedAt === null) {
+          generatingEndedAt = Date.now();
+          await trace('停止生成按钮已消失，等待内容稳定');
+        }
+        if (last && boundPath && observedGenerating && !isGenerating && generatingEndedAt !== null && Date.now() - generatingEndedAt > 2000 && Date.now() - changedAt > 2000) {
+          await progress(id, { status: 'done', reply: last, url: location.origin + boundPath, title: document.title.replace(/\s*[-–|]\s*Gemini.*$/i, '').trim(), completion: '观察到停止按钮出现并消失，内容稳定 2 秒；仍请核对回复是否完整。' });
+          return;
+        }
+        if (last && boundPath && !observedGenerating && Date.now() - changedAt > 8000) {
+          await progress(id, { status: 'error', reply: last, url: location.origin + boundPath, error: '已读取回复，但未观察到停止生成按钮，无法确认是否完成；请检查 Gemini 页面，勿盲目重发。' });
           return;
         }
       }
