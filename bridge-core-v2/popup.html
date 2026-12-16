@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Gemini Chat Bridge</title><link rel="stylesheet" href="popup.css"></head>
+<body><main>
+  <h1>Gemini Chat Bridge <small id="version">Spike</small></h1>
+  <p id="page-version" class="muted">页面脚本版本：等待检测</p>
+  <p class="muted">只操作当前激活的 Gemini 标签页；请先打开并登录。</p>
+  <section class="binding" aria-live="polite"><div><strong>当前标签页绑定</strong><p id="binding-status" class="muted">正在检测…</p></div><button id="bind" type="button" disabled>绑定当前聊天</button><button id="unbind" type="button" disabled>解绑</button></section>
+  <fieldset><legend>选择聊天</legend>
+    <label><input type="radio" name="mode" value="current" checked> 当前聊天</label>
+    <label><input type="radio" name="mode" value="new"> 新建聊天</label>
+    <label><input type="radio" name="mode" value="existing"> 其他聊天</label>
+  </fieldset>
+  <section id="existing" hidden>
+    <div class="row"><input id="filter" placeholder="搜索已发现的聊天标题" aria-label="搜索聊天"><button id="refresh" type="button">刷新</button></div>
+    <p id="list-note" class="muted">刷新时会尝试自动展开 Gemini 左侧栏；仅显示已加载的聊天与本插件最近使用的聊天。</p>
+    <div id="chats" class="chats"></div>
+    <label for="url">聊天链接（也可直接粘贴）</label>
+    <input id="url" placeholder="https://gemini.google.com/app/…">
+    <p id="selected" class="muted"></p>
+  </section>
+  <label for="text">消息</label>
+  <textarea id="text" rows="5" placeholder="输入消息"></textarea>
+  <div class="row"><button id="send" class="primary">发送消息</button><button id="reset" hidden>停止等待 / 解锁</button></div>
+  <section class="result"><h2>任务状态</h2><p id="status">暂无任务</p><p id="detail" class="muted"></p><pre id="reply" hidden></pre><button id="copy" hidden>复制回复</button><button id="copy-link" hidden>复制链接</button><span id="link-status" class="muted" hidden></span><a id="chat-link" hidden target="_blank" rel="noreferrer">打开聊天</a></section>
+  <details class="debug" open><summary>调试区</summary>
+    <label><input type="checkbox" id="auto-snapshot"> 发送时自动采集前、中、后快照</label>
+    <p class="muted">检测选择器、页面控件与祖先布局；不采集消息正文或输入框内容。属性和类名仍可能含敏感信息，分享前请检查。</p>
+    <div class="row"><button id="diagnose">检测当前页面</button><button id="copy-debug">复制调试信息</button><button id="clear-debug">清空</button></div>
+    <h2>自动快照（当前标签页任务）</h2><pre id="debug-snapshots">尚无自动快照</pre>
+    <h2>定位过程</h2><pre id="debug-log">暂无日志</pre>
+    <h2>页面实际控件布局</h2><pre id="debug-layout">点击“检测当前页面”获取</pre>
+  </details>
+</main><script src="popup.js"></script></body></html>

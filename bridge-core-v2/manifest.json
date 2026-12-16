@@ -1,0 +1,16 @@
+{
+  "manifest_version": 3,
+  "name": "Gemini Chat Bridge Core V2 (Experimental)",
+  "version": "2.0.0",
+  "description": "A minimal experimental Gemini chat bridge.",
+  "permissions": ["tabs", "storage", "scripting", "sidePanel", "alarms"],
+  "host_permissions": ["https://gemini.google.com/*"],
+  "background": { "service_worker": "background.js" },
+  "action": { "default_title": "打开 Gemini Chat Bridge 侧边栏" },
+  "side_panel": { "default_path": "popup.html" },
+  "content_scripts": [{
+    "matches": ["https://gemini.google.com/*"],
+    "js": ["content.js"],
+    "run_at": "document_idle"
+  }]
+}
