@@ -58,7 +58,7 @@ async function ping(tabId, timeout = 25000, requireEditor = false) {
   await log(`页面未就绪：${lastError || '超时'}`);
   throw new Error(`页面未就绪：${lastError || '超时'}；请展开调试区并点击检测页面`);
 }
-async function runTask(id, tab, mode, target, text) {
+async function runTask(id, tab, mode, target, text, autoSnapshot) {
   try {
     // PING is read-only and retryable. RUN is deliberately sent at most once.
     const state = await ping(tab.id, 25000, true);
@@ -99,7 +99,7 @@ async function runTask(id, tab, mode, target, text) {
     if (!await updateTask(id, { status: 'sending', target })) return;
     // A lost acknowledgement is uncertain: never resend RUN automatically.
     await log(`页面已就绪，启动任务：模式=${mode}；RUN 最多发送一次`);
-    const accepted = await chrome.tabs.sendMessage(tab.id, { type: 'RUN', id, text, mode, target });
+    const accepted = await chrome.tabs.sendMessage(tab.id, { type: 'RUN', id, text, mode, target, autoSnapshot });
     if (!accepted?.ok) throw new Error(accepted?.error || '页面未接受任务');
   } catch (e) {
     await log(`任务失败：${e.message || e}`);
@@ -117,11 +117,22 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
       await serial(async () => {
         const old = (await chrome.storage.local.get(KEY))[KEY];
         if (old && BUSY.includes(old.status)) throw new Error('已有任务进行中');
-        await chrome.storage.local.set({ [KEY]: { id, status: 'loading', startedAt: Date.now(), tabId: tab.id, mode: msg.mode, text: msg.text } });
+        await chrome.storage.local.set({ [KEY]: { id, status: 'loading', startedAt: Date.now(), tabId: tab.id, mode: msg.mode, text: msg.text, autoSnapshot: msg.autoSnapshot === true }, debugSnapshots: [] });
       });
-      void runTask(id, tab, msg.mode, msg.url, msg.text);
+      void runTask(id, tab, msg.mode, msg.url, msg.text, msg.autoSnapshot === true);
       return { ok: true };
     })().then(respond, e => respond({ ok: false, error: e.message })); return true;
+  }
+  if (msg.type === 'SNAPSHOT') {
+    serial(async () => {
+      const data = await chrome.storage.local.get([KEY, 'debugSnapshots']);
+      const task = data[KEY];
+      if (!task || task.id !== msg.id || task.tabId !== sender.tab?.id || !task.autoSnapshot) return { ok: false };
+      const snapshots = (data.debugSnapshots || []).filter(x => x.stage !== msg.stage);
+      snapshots.push({ stage: msg.stage, time: new Date().toLocaleTimeString(), data: msg.data });
+      await chrome.storage.local.set({ debugSnapshots: snapshots.slice(-3) });
+      return { ok: true };
+    }).then(respond, e => respond({ ok: false, error: e.message })); return true;
   }
   if (msg.type === 'TRACE') {
     if (sender.tab?.url?.startsWith(ORIGIN + '/') && typeof msg.message === 'string') log(`页面：${msg.message.slice(0, 400)}`).then(() => respond({ ok: true }));
@@ -152,7 +163,7 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
       .then(respond, e => respond({ ok: false, error: e.message })); return true;
   }
   if (msg.type === 'CLEAR_DEBUG') {
-    debugQueue = debugQueue.catch(() => {}).then(() => chrome.storage.local.set({ debugLog: [] }));
+    debugQueue = debugQueue.catch(() => {}).then(() => chrome.storage.local.set({ debugLog: [], debugSnapshots: [] }));
     debugQueue.then(() => respond({ ok: true }), e => respond({ ok: false, error: e.message })); return true;
   }
   if (msg.type === 'DEBUG') {

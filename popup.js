@@ -3,6 +3,15 @@ let chats = [];
 let recent = [];
 let task = null;
 let debugLayout = '点击“检测当前页面”获取';
+function renderSnapshots(items) {
+  if (!items?.length) { $('debug-snapshots').textContent = '尚无自动快照（未启用、任务尚未到达页面或采集失败）'; return; }
+  const stages = ['发送前', '生成中', '结束时'];
+  $('debug-snapshots').textContent = stages.map(stage => {
+    const item = items.find(x => x.stage === stage);
+    return item ? `【${stage} ${item.time}】\n${JSON.stringify(item.data, null, 2)}` : `【${stage}】未采集（可能尚未到达此阶段或未观察到生成状态）`;
+  }).join('\n\n');
+}
+$('auto-snapshot').addEventListener('change', () => chrome.storage.local.set({ autoSnapshot: $('auto-snapshot').checked }));
 $('version').textContent = `Spike v${chrome.runtime.getManifest().version}`;
 async function checkVersion() {
   $('page-version').textContent = '页面脚本版本：检测中…';
@@ -75,7 +84,7 @@ $('reset').addEventListener('click', async () => {
 $('send').addEventListener('click', async () => {
   $('send').disabled = true;
   try {
-    const result = await chrome.runtime.sendMessage({ type: 'START', mode: mode(), url: $('url').value.trim(), text: $('text').value });
+    const result = await chrome.runtime.sendMessage({ type: 'START', mode: mode(), url: $('url').value.trim(), text: $('text').value, autoSnapshot: $('auto-snapshot').checked });
     if (!result?.ok) { $('status').textContent = result?.error || '启动失败'; $('send').disabled = false; }
   } catch (e) { $('status').textContent = e.message; $('send').disabled = false; }
 });
@@ -97,7 +106,7 @@ $('diagnose').addEventListener('click', async () => {
   $('diagnose').disabled = false;
 });
 $('copy-debug').addEventListener('click', async () => {
-  await navigator.clipboard.writeText(`定位过程\n${$('debug-log').textContent}\n\n页面控件布局\n${debugLayout}`);
+  await navigator.clipboard.writeText(`自动快照（最近一次任务）\n${$('debug-snapshots').textContent}\n\n定位过程\n${$('debug-log').textContent}\n\n手动检测页面控件布局\n${debugLayout}`);
   $('copy-debug').textContent = '已复制';
 });
 $('clear-debug').addEventListener('click', async () => {
@@ -109,5 +118,6 @@ chrome.storage.onChanged.addListener((changes, area) => {
   if (changes.bridgeTask) { const next = changes.bridgeTask.newValue; if (next?.id !== task?.id) $('copy-link').textContent = '复制链接'; task = next; renderTask(); }
   if (changes.recent) { recent = changes.recent.newValue || []; renderChats(); }
   if (changes.debugLog) $('debug-log').textContent = (changes.debugLog.newValue || []).join('\n') || '暂无日志';
+  if (changes.debugSnapshots) renderSnapshots(changes.debugSnapshots.newValue);
 });
-chrome.storage.local.get(['bridgeTask', 'recent', 'debugLog']).then(data => { task = data.bridgeTask; recent = data.recent || []; $('debug-log').textContent = (data.debugLog || []).join('\n') || '暂无日志'; renderTask(); renderChats(); });
+chrome.storage.local.get(['bridgeTask', 'recent', 'debugLog', 'debugSnapshots', 'autoSnapshot']).then(data => { task = data.bridgeTask; recent = data.recent || []; $('auto-snapshot').checked = data.autoSnapshot === true; $('debug-log').textContent = (data.debugLog || []).join('\n') || '暂无日志'; renderSnapshots(data.debugSnapshots); renderTask(); renderChats(); });

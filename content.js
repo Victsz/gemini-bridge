@@ -1,7 +1,7 @@
 (() => {
   if (window.__geminiBridgeSpike) return;
   window.__geminiBridgeSpike = true;
-  const CONTENT_VERSION = '0.6.0';
+  const CONTENT_VERSION = '0.7.0';
   let active = false;
   const editorSelectors = ['rich-textarea [contenteditable="true"]', '.ql-editor[contenteditable="true"]', '[role="textbox"][contenteditable="true"]', '[contenteditable="true"][data-placeholder]', '[contenteditable="true"][aria-label]', 'textarea'];
   const buttonSelectors = ['button[aria-label*="Send" i]', 'button[aria-label*="发送"]', 'button[data-tooltip*="Send" i]', 'button[data-tooltip*="发送"]', 'button[data-send-button]', 'button.send-button', 'button:has(mat-icon[fonticon="send"])'];
@@ -104,7 +104,7 @@
     const input = editor(); const ancestry = []; let parent = input;
     for (let i = 0; parent && i < 7; i++, parent = parent.parentElement) ancestry.push(describe(parent));
     const candidates = [...document.querySelectorAll('[contenteditable], [role="textbox"], textarea, rich-textarea, button')].filter(visible).slice(0, 60).map(describe);
-    return { ok: true, summary: `输入框=${input ? '找到' : '未找到'}；候选控件=${candidates.length}；聊天链接=${listChats().length}`, data: { page: location.origin + location.pathname.replace(/\/(app|gem)\/.*$/, '/$1/[隐藏]'), readyState: document.readyState, editorSelectors: counts(editorSelectors), buttonSelectors: counts(buttonSelectors), selectedEditor: describe(input), selectedSendButton: describe(input ? sendButton(input) : null), editorAncestry: ancestry, visibleControls: candidates, responseContainers: document.querySelectorAll('model-response').length, loadedChatLinks: listChats().length } };
+    return { ok: true, summary: `输入框=${input ? '找到' : '未找到'}；候选控件=${candidates.length}；聊天链接=${listChats().length}`, data: { stopButtons: [...document.querySelectorAll('button')].filter(b => visible(b) && !!b.querySelector('mat-icon[fonticon="stop"], mat-icon[data-mat-icon-name="stop"]')).length, page: location.origin + location.pathname.replace(/\/(app|gem)\/.*$/, '/$1/[隐藏]'), readyState: document.readyState, editorSelectors: counts(editorSelectors), buttonSelectors: counts(buttonSelectors), selectedEditor: describe(input), selectedSendButton: describe(input ? sendButton(input) : null), editorAncestry: ancestry, visibleControls: candidates, responseContainers: document.querySelectorAll('model-response').length, loadedChatLinks: listChats().length } };
   }
   const answers = () => [...document.querySelectorAll('model-response')];
   function answerText(el) {
@@ -119,7 +119,16 @@
   }
   async function waitFor(fn, ms) { const end = Date.now() + ms; while (Date.now() < end) { const v = fn(); if (v) return v; await sleep(300); } throw new Error('页面未就绪或找不到发送按钮'); }
   async function run(msg) {
-    const { id, text, mode, target } = msg; const expected = new URL(target).pathname.replace(/\/$/, ''); let sent = false;
+    const { id, text, mode, target, autoSnapshot } = msg; const expected = new URL(target).pathname.replace(/\/$/, ''); let sent = false, capturedEnd = false;
+    const snapshot = async stage => {
+      if (!autoSnapshot) return;
+      if (stage === '结束时') capturedEnd = true;
+      try {
+        const data = debugSnapshot().data;
+        const result = await chrome.runtime.sendMessage({ type: 'SNAPSHOT', id, stage, data });
+        if (!result?.ok) await trace(`自动快照 ${stage} 未保存：任务已变化或存储失败`);
+      } catch (e) { await trace(`自动快照 ${stage} 失败：${e.message}`); }
+    };
     try {
       if (path() !== expected) throw new Error('页面不是目标聊天，已停止');
       await trace('定位输入框：依次尝试编辑器选择器');
@@ -134,13 +143,25 @@
         input.dispatchEvent(new Event('input', { bubbles: true }));
       } else if (!document.execCommand('insertText', false, text)) throw new Error('无法写入输入框，未发送');
       await trace('定位发送按钮：从输入框向上逐层查找');
-      const button = await waitFor(() => sendButton(input), 10000);
+      await waitFor(() => { const current = editor(); return current && sendButton(current); }, 10000);
       await trace('找到可用发送按钮，准备核对页面与输入');
+      await snapshot('发送前');
+      await trace('开始最终校验：页面地址、输入内容与发送按钮');
       const check = await chrome.runtime.sendMessage({ type: 'VERIFY', id });
       if (!check?.ok) throw new Error('任务已停止，未发送');
-      if (path() !== expected || editor() !== input || inputText(input) !== text.trim() || sendButton(input) !== button) throw new Error('页面或输入内容已变化，未发送；请检查草稿');
-      await trace('校验通过，点击发送按钮一次');
-      sent = true; button.click();
+      if (path() !== expected) throw new Error('发送前页面地址已变化，未发送；请检查目标聊天');
+      const currentInput = editor();
+      if (!currentInput) throw new Error('发送前输入框已消失，未发送；请检查草稿');
+      const actual = inputText(currentInput);
+      if (actual !== text.trim()) {
+        await trace(`发送前文本校验不一致：预期长度=${text.trim().length}，实际长度=${actual.length}；未记录内容`);
+        throw new Error('发送前输入框内容与消息不一致，未发送；请检查草稿');
+      }
+      const currentButton = sendButton(currentInput);
+      if (!currentButton) throw new Error('发送前未找到可用的发送按钮，未发送；请检查草稿');
+      if (generating()) throw new Error('发送前页面进入生成状态，未发送；请检查聊天');
+      sent = true; currentButton.click();
+      await trace(currentInput !== input ? '输入框已重绘；内容核对一致，已点击当前发送按钮' : '校验通过，已点击发送按钮一次');
       await progress(id, { status: 'waiting' });
       let last = '', changedAt = Date.now(), observedGenerating = false, generatingEndedAt = null, boundPath = mode === 'new' ? null : expected;
       const end = Date.now() + 180000;
@@ -158,7 +179,7 @@
         if (value !== last) { last = value; changedAt = Date.now(); }
         const isGenerating = generating();
         if (isGenerating) {
-          if (!observedGenerating) await trace('已观察到停止生成按钮');
+          if (!observedGenerating) { await snapshot('生成中'); await trace('已观察到停止生成按钮'); }
           observedGenerating = true;
           generatingEndedAt = null;
         } else if (observedGenerating && generatingEndedAt === null) {
@@ -166,10 +187,12 @@
           await trace('停止生成按钮已消失，等待内容稳定');
         }
         if (last && boundPath && observedGenerating && !isGenerating && generatingEndedAt !== null && Date.now() - generatingEndedAt > 2000 && Date.now() - changedAt > 2000) {
+          await snapshot('结束时');
           await progress(id, { status: 'done', reply: last, url: location.origin + boundPath, title: document.title.replace(/\s*[-–|]\s*Gemini.*$/i, '').trim(), completion: '观察到停止按钮出现并消失，内容稳定 2 秒；仍请核对回复是否完整。' });
           return;
         }
         if (last && boundPath && !observedGenerating && Date.now() - changedAt > 8000) {
+          await snapshot('结束时');
           await progress(id, { status: 'error', reply: last, url: location.origin + boundPath, error: '已读取回复，但未观察到停止生成按钮，无法确认是否完成；请检查 Gemini 页面，勿盲目重发。' });
           return;
         }
@@ -177,8 +200,9 @@
       throw new Error('等待回复超时');
     } catch (e) {
       await trace(`页面任务失败：${e.message || e}`);
+      await snapshot('结束时');
       try { await progress(id, { status: 'error', error: `${e.message || e}${sent ? '；消息可能已发送，请检查聊天，勿盲目重试' : ''}` }); } catch {}
-    } finally { active = false; }
+    } finally { if (!capturedEnd) await snapshot('结束时'); active = false; }
   }
   chrome.runtime.onMessage.addListener((msg, _sender, respond) => {
     if (msg.type === 'PING') { const input = editor(); respond({ ok: true, contentVersion: CONTENT_VERSION, url: location.href, editorReady: !!input, hasDraft: !!inputText(input), generating: generating() }); return; }
